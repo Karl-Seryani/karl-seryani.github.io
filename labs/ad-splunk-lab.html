@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AD and Splunk Detection Lab | Karl Seryani</title>
-<meta name="description" content="Build log for a free Active Directory and Splunk detection lab on an Apple Silicon Mac: Samba AD, Sysmon, Splunk forwarders, and a first port scan detection.">
+<meta name="description" content="Build log for an Active Directory and Splunk detection lab: Samba AD, Sysmon, Splunk forwarders, and a first port scan detection.">
 <meta name="theme-color" content="#101214">
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../style.css?v=lab-1">
@@ -17,7 +17,7 @@
 <header class="lab-hero">
 <p class="project-kind">Home lab. Build log, part 1.</p>
 <h1>AD and Splunk detection lab</h1>
-<p class="lead">A free detection lab on one Apple Silicon Mac. It has an Active Directory domain, a Windows 11 client, a Kali attacker, and Splunk. All three machines send logs to Splunk. The first attack is a port scan, and Splunk detects it.</p>
+<p class="lead">A detection lab with an Active Directory domain, a Windows 11 client, a Kali attacker, and Splunk. All three machines send logs to Splunk. The first attack is a port scan, and Splunk detects it.</p>
 <p class="lab-meta">December 2026. Splunk, Samba AD, Windows 11, Sysmon, Kali Linux, UTM.</p>
 <nav class="lab-toc" aria-label="On this page">
 <a href="#summary">Summary</a><a href="#topology">Topology</a><a href="#build">Build</a><a href="#logging">Logging</a><a href="#attack">Attack 1</a><a href="#problems">Problems and fixes</a><a href="#reference">Reference</a><a href="#next">Next</a>
@@ -27,7 +27,6 @@
 <section id="summary" aria-labelledby="summary-heading">
 <h2 id="summary-heading">Summary</h2>
 <ul>
-<li>Cost: zero. All tools are free or free tiers.</li>
 <li>Host: MacBook Pro, Apple M4, 16 GB RAM. RAM is the limit, not CPU.</li>
 <li>Domain: <code>lab.internal</code>, NetBIOS name <code>LAB</code>.</li>
 <li>Domain controller: Samba AD on Ubuntu Server 26.04 LTS. Windows Server has no usable ARM64 build (see <a href="#problems">problems</a>).</li>
@@ -159,7 +158,7 @@ sudo samba-tool computer list   # DC: DC01$, WIN11-CLIENT$</code></pre>
 <h2 id="logging-heading">Logging</h2>
 
 <h3>Splunk</h3>
-<p>The Splunk Docker image is x86 only. On Apple Silicon it runs under emulation, which is slow and unreliable. Splunk Enterprise supports macOS natively, so I installed it on the Mac. This also saves VM RAM.</p>
+<p>The Splunk Docker image is x86 only. On an ARM64 host it runs under emulation, which is slow and unreliable. Splunk Enterprise supports macOS natively, so I installed it on the Mac. This also saves VM RAM.</p>
 <ul>
 <li>Receiving port: <code>9997</code> (Settings, Forwarding and receiving).</li>
 <li>Indexes: <code>windows</code> for the client, <code>linux</code> for the DC.</li>

@@ -50,7 +50,7 @@
 </div></div></article>
 <article class="project text-project" id="ad-splunk-lab">
 <div class="project-copy"><div><h3>AD and Splunk detection lab</h3><p class="project-kind">Home lab</p><p class="project-kind">December 2026 to present</p></div><div>
-<p class="lead">A free detection lab on one Apple Silicon Mac: an Active Directory domain, a Windows 11 client, a Kali attacker, and Splunk.</p>
+<p class="lead">A detection lab with an Active Directory domain, a Windows 11 client, a Kali attacker, and Splunk.</p>
 <p>The domain controller is Samba AD on Ubuntu, because Windows Server has no usable ARM64 build. Sysmon and Splunk Universal Forwarders send Windows Event Log, Sysmon, and Samba authentication logs to Splunk.</p>
 <p>The first attack is an nmap scan from Kali. Splunk detects it through Windows Filtering Platform events 5152 and 5157, after I changed the audit policy to log firewall drops.</p>
 <div class="project-links"><a href="labs/ad-splunk-lab.html">Read the build log</a></div>
