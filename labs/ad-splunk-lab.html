@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AD and Splunk Detection Lab | Karl Seryani</title>
+<meta name="description" content="Build log for a free Active Directory and Splunk detection lab on an Apple Silicon Mac: Samba AD, Sysmon, Splunk forwarders, and a first port scan detection.">
+<meta name="theme-color" content="#101214">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css?v=lab-1">
+<link rel="canonical" href="https://karl-seryani.github.io/labs/ad-splunk-lab.html">
+</head>
+<body>
+<a class="skip" href="#summary">Skip to content</a>
+<header class="site-header"><a href="../index.html" class="wordmark" aria-label="Karl Seryani, home">ks<span>.</span></a><nav aria-label="Main navigation"><a href="../index.html#security">Research</a><a href="../index.html#work">Projects</a><a href="../index.html#experience">Experience</a><a href="../index.html#about">About</a></nav><a class="resume-link" href="../assets/KarlSeryani.pdf?v=20261029">Resume <span>PDF</span></a></header>
+<main class="lab-page" id="top">
+
+<header class="lab-hero">
+<p class="project-kind">Home lab. Build log, part 1.</p>
+<h1>AD and Splunk detection lab</h1>
+<p class="lead">A free detection lab on one Apple Silicon Mac. It has an Active Directory domain, a Windows 11 client, a Kali attacker, and Splunk. All three machines send logs to Splunk. The first attack is a port scan, and Splunk detects it.</p>
+<p class="lab-meta">December 2026. Splunk, Samba AD, Windows 11, Sysmon, Kali Linux, UTM.</p>
+<nav class="lab-toc" aria-label="On this page">
+<a href="#summary">Summary</a><a href="#topology">Topology</a><a href="#build">Build</a><a href="#logging">Logging</a><a href="#attack">Attack 1</a><a href="#problems">Problems and fixes</a><a href="#reference">Reference</a><a href="#next">Next</a>
+</nav>
+</header>
+
+<section id="summary" aria-labelledby="summary-heading">
+<h2 id="summary-heading">Summary</h2>
+<ul>
+<li>Cost: zero. All tools are free or free tiers.</li>
+<li>Host: MacBook Pro, Apple M4, 16 GB RAM. RAM is the limit, not CPU.</li>
+<li>Domain: <code>lab.internal</code>, NetBIOS name <code>LAB</code>.</li>
+<li>Domain controller: Samba AD on Ubuntu Server 26.04 LTS. Windows Server has no usable ARM64 build (see <a href="#problems">problems</a>).</li>
+<li>Result: a working domain, three log sources in Splunk, and one detected attack.</li>
+</ul>
+</section>
+
+<section id="topology" aria-labelledby="topology-heading">
+<h2 id="topology-heading">Topology</h2>
+<p>All VMs use the UTM "Shared Network" mode. UTM puts them on one NAT network. The Mac is the gateway at <code>192.168.64.1</code>.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Machine</th><th>Role</th><th>IP</th><th>Resources</th></tr></thead>
+<tbody>
+<tr><td>Mac (host)</td><td>Splunk Enterprise, gateway</td><td><code>192.168.64.1</code></td><td>Native install</td></tr>
+<tr><td><code>DC01</code></td><td>Ubuntu 26.04 LTS, Samba AD domain controller</td><td><code>192.168.64.21</code> (static)</td><td>2 GB, 2 cores, 25 GB</td></tr>
+<tr><td><code>WIN11-CLIENT</code></td><td>Windows 11 Pro ARM64, domain member</td><td><code>192.168.64.20</code></td><td>4 GB, 4 cores, 64 GB</td></tr>
+<tr><td><code>KALI</code></td><td>Attacker, not a domain member</td><td><code>192.168.64.23</code></td><td>2 GB, 2 cores, 40 GB</td></tr>
+</tbody></table></div>
+<pre><code>Mac 192.168.64.1   Splunk: index=windows, index=linux, port 9997
+ ├─ DC01          .21   Samba AD, auth logs (JSON)   → index=linux
+ ├─ WIN11-CLIENT  .20   Security, System, Sysmon     → index=windows
+ └─ KALI          .23   attacker</code></pre>
+</section>
+
+<section id="build" aria-labelledby="build-heading">
+<h2 id="build-heading">Build</h2>
+
+<h3>1. Windows 11 client</h3>
+<p>I downloaded the Windows 11 ARM64 ISO from Microsoft. In UTM, I selected "Virtualize", not "Emulate". Virtualize runs the guest on the M4 cores. Emulate translates every instruction and is much slower.</p>
+<ul>
+<li>Edition: Windows 11 Pro. Windows 11 Home cannot join a domain.</li>
+<li>Option "Install drivers and SPICE tools": on. This gives network drivers and clipboard sharing.</li>
+</ul>
+
+<h3>2. Domain controller decision</h3>
+<p>The first plan was Windows Server on ARM64. Microsoft does not release Windows Server for ARM64. The only source was Insider Preview builds through UUP dump. Both builds I tried were removed from Windows Update. I changed to Samba AD.</p>
+<p>Samba AD uses the same protocols as Windows AD: Kerberos, LDAP, DNS, and SMB. Windows clients join it and apply Group Policy as usual. The difference is the domain controller logs. Samba writes JSON, not Windows Event Log.</p>
+
+<h3>3. Static IP on the domain controller</h3>
+<p>Clients find the domain controller by its IP address. A DHCP address can change, so the domain controller needs a static address. Ubuntu keeps network settings in netplan YAML files.</p>
+<pre><code>sudo cat /etc/netplan/00-installer-config.yaml
+cat /usr/share/doc/netplan/examples/static.yaml
+sudo nano /etc/netplan/00-installer-config.yaml
+sudo netplan try</code></pre>
+<ul>
+<li><code>/usr/share/doc/netplan/examples/</code>: netplan includes example files. I used <code>static.yaml</code> as the template.</li>
+<li><code>netplan try</code>: applies the change and reverts it after 120 seconds if you do not confirm. Use it over SSH, because a bad config can cut the connection.</li>
+</ul>
+<p>The final interface settings:</p>
+<pre><code>enp0s1:
+  dhcp4: false
+  dhcp6: false
+  addresses:
+    - 192.168.64.21/24
+  nameservers:
+    addresses: [192.168.64.1, 1.1.1.1]
+  routes:
+    - to: default
+      via: 192.168.64.1</code></pre>
+
+<h3>4. Host name</h3>
+<p>Samba requires that the host name resolves to the real network IP. Ubuntu maps it to <code>127.0.1.1</code> by default. Other machines cannot reach that loopback address.</p>
+<pre><code># /etc/hosts
+192.168.64.21 dc01.lab.internal dc01
+
+hostname -f     # must print dc01.lab.internal</code></pre>
+
+<h3>5. Samba AD provision</h3>
+<p>I followed the Ubuntu Server guide for a Samba AD domain controller.</p>
+<pre><code>sudo apt install samba-ad-dc krb5-user bind9-dnsutils
+sudo systemctl disable --now smbd nmbd winbind
+sudo systemctl mask smbd nmbd winbind
+sudo systemctl unmask samba-ad-dc
+sudo systemctl enable samba-ad-dc
+sudo mv /etc/samba/smb.conf /etc/samba/smb.conf.orig
+sudo samba-tool domain provision --use-rfc2307 --interactive</code></pre>
+<ul>
+<li><code>smbd nmbd winbind</code>: the file server services. The AD DC runs its own versions. If both run, they use the same ports. <code>mask</code> links the unit file to <code>/dev/null</code>, so nothing can start it.</li>
+<li><code>enable</code> without <code>--now</code>: start at boot only. The service cannot start until the domain exists.</li>
+<li><code>smb.conf</code>: provision does not overwrite an existing file. Move it first.</li>
+<li><code>--use-rfc2307</code>: stores Linux user and group IDs in AD.</li>
+<li><code>--interactive</code>: asks for each value. I set the DNS forwarder to <code>192.168.64.1</code>. The DC sends DNS queries for external names there.</li>
+</ul>
+<p>Provision output, last lines:</p>
+<pre><code>Server Role:     active directory domain controller
+Hostname:        dc01
+NetBIOS Domain:  LAB
+DNS Domain:      lab.internal
+DOMAIN SID:      S-1-5-21-2779074485-3907740068-284675540</code></pre>
+<p>The domain SID is the prefix of every account SID in the domain. The built-in Administrator is always this prefix plus <code>-500</code>.</p>
+
+<h3>6. DNS and Kerberos on the domain controller</h3>
+<pre><code>sudo cp -f /var/lib/samba/private/krb5.conf /etc/krb5.conf
+sudo unlink /etc/resolv.conf
+sudo nano /etc/resolv.conf
+#   nameserver 127.0.0.1
+#   search lab.internal
+sudo systemctl disable --now systemd-resolved
+sudo systemctl start samba-ad-dc</code></pre>
+<ul>
+<li><code>/etc/resolv.conf</code> is a symlink on Ubuntu. <code>unlink</code> removes the link, not the target file.</li>
+<li><code>systemd-resolved</code> listens on port 53. Samba DNS needs that port, so I stopped it.</li>
+<li><code>search</code> is the suffix that Linux adds to short names. The value is the domain, <code>lab.internal</code>.</li>
+</ul>
+<p>Verification:</p>
+<pre><code>kinit Administrator
+klist
+#   krbtgt/LAB.INTERNAL@LAB.INTERNAL     (the Ticket Granting Ticket)
+
+dig @localhost +short -t SRV _ldap._tcp.lab.internal
+#   0 100 389 dc01.lab.internal.</code></pre>
+<p>The SRV record tells clients which server gives LDAP for the domain, and on which port. Windows queries this record when it joins the domain. The fields are priority, weight, port, and target.</p>
+
+<h3>7. Domain join</h3>
+<ol>
+<li>Set the client DNS server to the DC, <code>192.168.64.21</code>.</li>
+<li>Turn off IPv6 on the client network adapter (see <a href="#problems">problems</a>).</li>
+<li>Test the name lookup: <code>nslookup dc01.lab.internal</code>.</li>
+<li>Open <code>sysdm.cpl</code>. Set the computer name to <code>WIN11-CLIENT</code> and the domain to <code>lab.internal</code>.</li>
+<li>Restart. Sign in as <code>Administrator@lab.internal</code>.</li>
+</ol>
+<p>Verification from both sides:</p>
+<pre><code>whoami                          # Windows: lab\administrator
+sudo samba-tool computer list   # DC: DC01$, WIN11-CLIENT$</code></pre>
+<p>The <code>$</code> marks a computer account. In AD, each computer has its own account and password.</p>
+</section>
+
+<section id="logging" aria-labelledby="logging-heading">
+<h2 id="logging-heading">Logging</h2>
+
+<h3>Splunk</h3>
+<p>The Splunk Docker image is x86 only. On Apple Silicon it runs under emulation, which is slow and unreliable. Splunk Enterprise supports macOS natively, so I installed it on the Mac. This also saves VM RAM.</p>
+<ul>
+<li>Receiving port: <code>9997</code> (Settings, Forwarding and receiving).</li>
+<li>Indexes: <code>windows</code> for the client, <code>linux</code> for the DC.</li>
+</ul>
+
+<h3>Sysmon on the Windows client</h3>
+<p>Default Windows logs do not record full process command lines or network connections per process. Sysmon records them. I used the SwiftOnSecurity configuration.</p>
+<pre><code>.\Sysmon64a.exe -accepteula -i sysmonconfig-export.xml
+Get-WinEvent -LogName "Microsoft-Windows-Sysmon/Operational" -MaxEvents 5</code></pre>
+<ul>
+<li>The Sysmon zip has three binaries: <code>Sysmon.exe</code> (x86), <code>Sysmon64.exe</code> (x64), and <code>Sysmon64a.exe</code> (ARM64).</li>
+<li>Sysmon stores the SHA256 hash of the config. This proves which config was active at a given time.</li>
+</ul>
+
+<h3>Universal Forwarder on Windows</h3>
+<p>Splunk does not release a Windows ARM64 forwarder. I installed the x64 MSI. Windows 11 on ARM runs it through x64 emulation, and it worked. Before the install, I checked the SHA512 hash against the value from Splunk.</p>
+<pre><code>Get-FileHash .\splunkforwarder-*.msi -Algorithm SHA512
+Get-Content .\splunkforwarder-*.sha512</code></pre>
+<p>The inputs file, <code>C:\Program Files\SplunkUniversalForwarder\etc\system\local\inputs.conf</code>:</p>
+<pre><code>[WinEventLog://Security]
+disabled = 0
+index = windows
+
+[WinEventLog://System]
+disabled = 0
+index = windows
+
+[WinEventLog://Microsoft-Windows-Sysmon/Operational]
+disabled = 0
+index = windows
+renderXml = true</code></pre>
+<pre><code>Restart-Service SplunkForwarder</code></pre>
+
+<h3>Samba authentication audit on the DC</h3>
+<p>Samba does not write logon events by default. I added one line to the <code>[global]</code> section of <code>/etc/samba/smb.conf</code>. It writes every authentication to a separate JSON file.</p>
+<pre><code>log level = 1 auth_json_audit:3@/var/log/samba/auth_audit.json</code></pre>
+<p>A failed Kerberos logon with a wrong password gives this record (fields shortened):</p>
+<pre><code>"type": "Authentication",
+"eventId": 4625,
+"logonType": 3,
+"status": "NT_STATUS_WRONG_PASSWORD",
+"serviceDescription": "Kerberos KDC",
+"authDescription": "ENC-TS Pre-authentication",
+"clientAccount": "Administrator@LAB.INTERNAL",
+"becameSid": "S-1-5-21-...-500",
+"passwordType": "aes256-cts-hmac-sha1-96"</code></pre>
+<p>Samba adds the Windows event ID (<code>4625</code>, failed logon) to each record. Detection logic that uses Windows event IDs still applies. The log does not contain the password. With Kerberos pre-authentication, the client encrypts a timestamp with a key from the password. The DC tries to decrypt it. The password itself does not go to the DC.</p>
+
+<h3>Universal Forwarder on the DC</h3>
+<p>Splunk releases an ARM64 forwarder for Linux, so no emulation is necessary here.</p>
+<pre><code>sudo dpkg -i splunkforwarder-10.6.2.5-b07ce3b48d58-linux-arm64.deb
+sudo /opt/splunkforwarder/bin/splunk start --accept-license
+sudo /opt/splunkforwarder/bin/splunk add forward-server 192.168.64.1:9997</code></pre>
+<p><code>/opt/splunkforwarder/etc/system/local/inputs.conf</code>:</p>
+<pre><code>[monitor:///var/log/samba/auth_audit.json]
+disabled = 0
+index = linux
+sourcetype = _json</code></pre>
+<p>The <code>_json</code> sourcetype tells Splunk to extract the JSON fields. Nested fields use dot names, for example <code>Authentication.status</code>.</p>
+
+<h3>Verification searches</h3>
+<pre><code>index=_internal host=WIN11-CLIENT
+index=windows | stats count by source
+index=linux Authentication.status!=NT_STATUS_OK
+| table _time Authentication.clientAccount Authentication.status Authentication.remoteAddress</code></pre>
+<p>I matched the failed logon in Splunk to the raw line on the DC by its timestamp. The DC logs in UTC (<code>23:25:00.174893+0000</code>). Splunk shows local time (6:25:00.174 PM, UTC-5).</p>
+</section>
+
+<section id="attack" aria-labelledby="attack-heading">
+<h2 id="attack-heading">Attack 1: port scan</h2>
+<pre><code>sudo nmap -Pn 192.168.64.20</code></pre>
+<ul>
+<li><code>-Pn</code>: do not do host discovery. The Windows firewall blocks ping, so nmap would report the host as down.</li>
+<li><code>sudo</code>: with root, nmap does a SYN scan by default. It sends the first packet of the TCP handshake and does not complete it.</li>
+</ul>
+<pre><code>Not shown: 999 filtered tcp ports (no-response)
+PORT    STATE SERVICE
+135/tcp open  msrpc</code></pre>
+
+<h3>Detection</h3>
+<p>Windows does not log firewall drops by default. I changed the audit policy on the client:</p>
+<pre><code>auditpol /set /subcategory:"Filtering Platform Connection" /failure:enable
+auditpol /set /subcategory:"Filtering Platform Packet Drop" /failure:enable</code></pre>
+<pre><code>index=windows (EventCode=5152 OR EventCode=5157) 192.168.64.23
+| stats count by EventCode</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>EventCode</th><th>Meaning</th><th>Count</th></tr></thead>
+<tbody>
+<tr><td>5152</td><td>The firewall dropped a packet.</td><td>1,998</td></tr>
+<tr><td>5157</td><td>The firewall blocked a connection to a listening application.</td><td>4</td></tr>
+</tbody></table></div>
+<ul>
+<li>1,998 is 2 packets for each of the 999 filtered ports. Nmap sends a probe again when it gets no response.</li>
+<li>The 5157 events show <code>Process ID 4</code>, <code>Application Name: System</code>. PID 4 is the Windows kernel. SMB (445) and NetBIOS (139) run in the kernel, so the scan touched SMB.</li>
+<li>5157 alone gives 4 events. Four events do not look like a scan. The 5152 events show one source against many ports in seconds, which is the scan pattern.</li>
+</ul>
+</section>
+
+<section id="problems" aria-labelledby="problems-heading">
+<h2 id="problems-heading">Problems and fixes</h2>
+<div class="table-wrap"><table class="problems">
+<thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+<tbody>
+<tr><td>Windows VM stopped at the <code>UEFI Interactive Shell</code>.</td><td>The "Press any key to boot from CD or DVD" prompt timed out. The disk was empty.</td><td><code>exit</code>, then Boot Manager. I found the ISO by its device path, <code>.../USB(0x0,0x0)</code>, because the entry name was only "USB HARDDRIVE".</td></tr>
+<tr><td>The installer started again after the install.</td><td>The ISO was still attached to the VM.</td><td>Eject the ISO in UTM. This occurred with Windows and with Ubuntu.</td></tr>
+<tr><td>UUP dump script: <code>EMPTY_FILELIST</code>.</td><td>Microsoft removed Windows Server ARM64 builds 26404.5000 and 26501.1000 from Windows Update.</td><td>No fix. I used Samba AD on Ubuntu.</td></tr>
+<tr><td>Ubuntu root volume was 10.97 GB on a 25 GB disk.</td><td>The guided LVM layout uses about half of the disk.</td><td>In the installer, edit <code>ubuntu-lv</code> to the maximum size.</td></tr>
+<tr><td>First netplan edit had no address.</td><td>I set <code>dhcp4: false</code> but did not add <code>addresses</code>, <code>routes</code>, or <code>nameservers</code>.</td><td>Review the file before you apply it. Then use <code>netplan try</code>.</td></tr>
+<tr><td>Netplan keys were at the wrong level.</td><td>The new block was 2 spaces too deep. YAML read it as a child of <code>set-name</code>.</td><td>Align the keys with <code>dhcp4</code>.</td></tr>
+<tr><td>Wrong <code>search</code> domain in <code>resolv.conf</code>.</td><td>I wrote <code>dc.lab.internal</code>.</td><td>Use the domain, <code>lab.internal</code>.</td></tr>
+<tr><td><code>nslookup</code> on Windows: "Non-existent domain". Server was <code>fe80::...</code>.</td><td>I set only the IPv4 DNS server. The Mac advertised an IPv6 DNS server, and Windows prefers IPv6.</td><td>Turn off IPv6 on the adapter (<code>ncpa.cpl</code>). The attack tool mitm6 uses the same Windows behavior.</td></tr>
+<tr><td>Sign-in as <code>Administrator</code> went to the local account. <code>LAB\Administrator</code> also failed.</td><td>The client has a local Administrator. The backslash did not type correctly through UTM.</td><td>Use the UPN format: <code>Administrator@lab.internal</code>.</td></tr>
+<tr><td>Sysmon event times were 3 hours early.</td><td>The VM time zone was Pacific.</td><td>Set the time zone to Eastern. Incorrect time zones make incident timelines incorrect.</td></tr>
+<tr><td>Splunk did not start after the macOS install.</td><td>The first-time run from the installer did not complete.</td><td><code>splunk start --accept-license</code> in Terminal.</td></tr>
+<tr><td>Hash check gave the wrong value.</td><td>I hashed the <code>.sha512</code> file. That file contains the expected hash as text.</td><td>Read it with <code>Get-Content</code> and compare.</td></tr>
+<tr><td>No Sysmon events in Splunk. Forwarder log: <code>unable to subscribe ... errorCode=5</code>.</td><td>Error 5 is Access Denied. The forwarder runs as the virtual account <code>NT SERVICE\SplunkForwarder</code>, not SYSTEM.</td><td><code>Add-LocalGroupMember -Group "Event Log Readers" -Member "NT SERVICE\SplunkForwarder"</code>, then restart the service. I did not change the service to SYSTEM, because that gives it more access than necessary.</td></tr>
+<tr><td>Port scan gave only 4 events.</td><td>I turned on the "Filtering Platform Connection" subcategory (5157) only.</td><td>Turn on "Filtering Platform Packet Drop" (5152).</td></tr>
+</tbody></table></div>
+<p>The forwarder log was the main troubleshooting tool. When a log source stops, search its forwarder first:</p>
+<pre><code>index=_internal host=WIN11-CLIENT Sysmon (log_level=WARN OR log_level=ERROR)</code></pre>
+</section>
+
+<section id="reference" aria-labelledby="reference-heading">
+<h2 id="reference-heading">Reference</h2>
+<h3>Event IDs</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>Source</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>Sysmon</td><td>Process created</td></tr>
+<tr><td>3</td><td>Sysmon</td><td>Network connection</td></tr>
+<tr><td>11</td><td>Sysmon</td><td>File created</td></tr>
+<tr><td>4625</td><td>Security, Samba JSON</td><td>Failed logon</td></tr>
+<tr><td>4771</td><td>Security (Windows DC)</td><td>Kerberos pre-authentication failed</td></tr>
+<tr><td>5152</td><td>Security</td><td>Firewall dropped a packet</td></tr>
+<tr><td>5157</td><td>Security</td><td>Firewall blocked a connection</td></tr>
+</tbody></table></div>
+
+<h3>Terms</h3>
+<dl>
+<dt>CIDR <code>/24</code></dt><dd>The first 24 bits (three numbers) identify the network. The last number identifies the host.</dd>
+<dt>Gateway</dt><dd>The router for traffic to other networks. Here it is the Mac.</dd>
+<dt>SRV record</dt><dd>A DNS record that gives the server and port for a service.</dd>
+<dt>TGT</dt><dd>Ticket Granting Ticket. The Kerberos ticket that the DC gives at logon. The client uses it to get service tickets.</dd>
+<dt>UPN</dt><dd>User Principal Name, for example <code>user@lab.internal</code>.</dd>
+<dt>Least privilege</dt><dd>Give a process only the access it needs. Here: a log reader group, not SYSTEM.</dd>
+</dl>
+</section>
+
+<section id="next" aria-labelledby="next-heading">
+<h2 id="next-heading">Next</h2>
+<ol>
+<li>Change the scan search into a detection rule: distinct destination ports for each source in a time window.</li>
+<li>Write an incident report for the port scan.</li>
+<li>Brute force and password spray attacks against the DC. Detect them in the Samba JSON logs.</li>
+<li>Group Policy: password and lockout policy.</li>
+<li>Microsoft Defender for Endpoint trial: EDR and KQL.</li>
+</ol>
+<a class="writeup-link" href="../index.html#work"><span aria-hidden="true">←</span> Back to projects</a>
+</section>
+
+<footer><p>Karl Seryani</p><a href="mailto:karlseryani@gmail.com">karlseryani@gmail.com</a><a href="#top">Back to top</a></footer>
+</main>
+</body></html>
