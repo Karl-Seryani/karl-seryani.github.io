@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From Not Applicable to CVE-2026-154841 | Karl Seryani</title>
+<meta name="description" content="How a Debezium MySQL connector file disclosure went from a rejected bug bounty report to a published Red Hat CVE.">
+<meta name="theme-color" content="#101214">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css?v=writeup-1">
+<link rel="canonical" href="https://karl-seryani.github.io/writeups/debezium-cve.html">
+</head>
+<body>
+<a class="skip" href="#summary">Skip to content</a>
+<header class="site-header"><a href="../index.html" class="wordmark" aria-label="Karl Seryani, home">ks<span>.</span></a><nav aria-label="Main navigation"><a href="../index.html#security">Research</a><a href="../index.html#work">Projects</a><a href="../index.html#experience">Experience</a><a href="../index.html#about">About</a></nav><a class="resume-link" href="../assets/KarlSeryani.pdf?v=20261217">Resume <span>PDF</span></a></header>
+<main class="lab-page" id="top">
+
+<header class="lab-hero">
+<p class="project-kind">Write-up. Coordinated disclosure.</p>
+<h1>From Not Applicable to CVE-2026-154841</h1>
+<p class="lead">I reported a file disclosure in the Debezium MySQL connector to a bug bounty program on Bugcrowd. Bugcrowd triage closed it as not reproducible and possibly AI-generated. The program later reproduced it but ruled it out of scope. I reported it to Red Hat, and Red Hat published it as CVE-2026-154841.</p>
+<p class="lab-meta">July to December 2026. Debezium, MySQL Connector/J, Kafka Connect.</p>
+<nav class="lab-toc" aria-label="On this page">
+<a href="#summary">Summary</a><a href="#bug">The bug</a><a href="#timeline">Timeline</a><a href="#first-triage">First triage</a><a href="#second-review">Second review</a><a href="#red-hat">Red Hat</a><a href="#takeaways">Takeaways</a>
+</nav>
+</header>
+
+<section id="summary" aria-labelledby="summary-heading">
+<h2 id="summary-heading">Summary</h2>
+<ul>
+<li>Issue: the Debezium MySQL connector lets a connector operator read files from the Kafka Connect worker.</li>
+<li>Result: <a href="https://access.redhat.com/security/cve/CVE-2026-154841">CVE-2026-154841</a>, CVSS 3.1 6.5 (Moderate), credited to Karl Seryani (karl001).</li>
+<li>Affected: Red Hat build of Debezium 3.6. The flaw dates back to Debezium 3.0.1.Final. No fixed version exists yet.</li>
+<li>Time from first report to CVE: about five months.</li>
+</ul>
+</section>
+
+<section id="bug" aria-labelledby="bug-heading">
+<h2 id="bug-heading">The bug</h2>
+<p>Debezium streams database changes into Kafka. A connector is configured with a set of properties, and Debezium passes every <code>database.*</code> and <code>driver.*</code> property to the MySQL driver, Connector/J, without an allowlist.</p>
+<p>Connector/J supports OpenID Connect authentication. Its <code>idTokenFile</code> property tells the driver to read a token from a local file and send it to the database server. Debezium does not block that property.</p>
+<p>A user who can create a connector and choose its database endpoint can set <code>database.idTokenFile</code> to any file the Kafka Connect worker can read, then point the connector at a server they control. When that server asks for OpenID Connect authentication, the driver sends up to 10 KiB of the file. This happens during connector validation, and it happens even when authentication fails.</p>
+<p>The risk is highest in shared or hosted Kafka Connect, where the people who create connectors are not the people who run the workers. On Kubernetes and OpenShift, service account tokens and secrets sit at well-known paths, which makes the target file easy to guess.</p>
+<p>No fixed version exists yet, so I am not publishing the proof of concept. I will add it here once a fix is released.</p>
+</section>
+
+<section id="timeline" aria-labelledby="timeline-heading">
+<h2 id="timeline-heading">Timeline</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Date</th><th>Event</th></tr></thead>
+<tbody>
+<tr><td>Jul 21, 2026</td><td>Reported to a bug bounty program on Bugcrowd.</td></tr>
+<tr><td>Jul 24, 2026</td><td>Bugcrowd triage closed it as Not Applicable within three days, calling it not reproducible, theoretical, and possibly AI-generated.</td></tr>
+<tr><td>Nov 9, 2026</td><td>Three and a half months later, after I escalated, the program's security team apologized, reproduced the file read, and ruled it out of scope as an unpatched third-party issue. They suggested reporting it upstream.</td></tr>
+<tr><td>Nov 10, 2026</td><td>Reported to Red Hat Product Security.</td></tr>
+<tr><td>Dec 10, 2026</td><td>Red Hat confirmed the issue, checked it against their shipped build, and asked how I wanted disclosure handled.</td></tr>
+<tr><td>Dec 17, 2026</td><td>Red Hat published CVE-2026-154841 with credit.</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="first-triage" aria-labelledby="first-triage-heading">
+<h2 id="first-triage-heading">First triage</h2>
+<p>Three days after I submitted the report, Bugcrowd triage closed it as Not Applicable. The response said the issue could not be reproduced, that the report had no valid proof of concept and only text-based claims, and that it appeared to be AI-generated.</p>
+<figure class="writeup-shot"><img src="../assets/writeups/debezium-cve/1-first-triage.webp" alt="Triage comment closing the report as Not Reproducible and Not Applicable, citing a missing proof of concept and possibly AI-generated content" width="1808" height="1288" loading="lazy" decoding="async"><figcaption>July 24, 2026. The first triage response. Names redacted.</figcaption></figure>
+<p>None of that held up. The program's own security team later reproduced the file read from the same report. The response spent more effort judging whether the report looked AI-generated than confirming whether the issue was real, and a valid finding stayed closed for three and a half months as a result.</p>
+<p>This was not the first time I had to push back on a Bugcrowd triage decision to get a report properly reviewed. It makes me question how much time some triagers spend reading reports, and whether automated pre-screening is filtering out valid findings before a person tests them. I understand that triage teams are flooded with submissions, many of them low quality or AI-generated, and this does not describe every triager at Bugcrowd. But the minimum standard should be to attempt reproduction before closing a report, not to skim it the way one might skim a resume and dismiss it based on how it reads.</p>
+</section>
+
+<section id="second-review" aria-labelledby="second-review-heading">
+<h2 id="second-review-heading">Second review</h2>
+<p>I escalated and asked for the report to be reviewed again. This time the program's own security team looked at it. They apologized for how it was handled, re-triaged it, and reproduced the behaviour. They agreed the root cause was in Debezium, not in their own code.</p>
+<p>Their rules exclude unpatched issues in software they do not publish, so the report stayed out of scope. They suggested I report it upstream, and said a new report would qualify under their third-party dependency tier if the issue was still present after an upstream fix.</p>
+<figure class="writeup-shot"><img src="../assets/writeups/debezium-cve/2-second-review.webp" alt="Program security team comment apologizing, confirming the file read reproduced, and explaining the out-of-scope ruling for an unpatched third-party issue" width="1664" height="1228" loading="lazy" decoding="async"><figcaption>November 9, 2026. The program's second review. Names redacted.</figcaption></figure>
+<p>That was a fair outcome under their rules, and it pointed me to the right place. I filed the report with Red Hat the next day.</p>
+</section>
+
+<section id="red-hat" aria-labelledby="red-hat-heading">
+<h2 id="red-hat-heading">Red Hat</h2>
+<p>Red Hat Product Security worked with the Debezium engineering team, who agreed with my analysis. They checked the affected versions against the build they actually ship, not only the upstream source. They proposed the same CVSS score I had given, CVSS 3.1 6.5 (Moderate).</p>
+<p>Before filing, they explained their standard disclosure process and asked whether I was comfortable with it. I agreed, and they published the CVE a week later with a full statement and mitigation guidance. From my report to the published CVE took about five weeks, less than half the time the same finding spent wrongly closed on Bugcrowd.</p>
+<figure class="writeup-shot"><img src="../assets/writeups/debezium-cve/4-redhat-email.webp" alt="Red Hat Product Security email announcing CVE-2026-154841, with severity, affected product, credit, and fix status" width="2046" height="758" loading="lazy" decoding="async"><figcaption>December 17, 2026. Red Hat's email announcing the CVE.</figcaption></figure>
+<figure class="writeup-shot writeup-shot-small"><img src="../assets/writeups/debezium-cve/3-redhat-acknowledgement.webp" alt="Acknowledgements section on the Red Hat CVE page: Red Hat would like to thank Karl Seryani (karl001) for reporting this issue" width="1124" height="308" loading="lazy" decoding="async"><figcaption>The acknowledgement on the <a href="https://access.redhat.com/security/cve/CVE-2026-154841">CVE-2026-154841 page</a>.</figcaption></figure>
+<p>Red Hat's email described the coordination on this report as excellent. Their handling was excellent too: clear updates, careful verification, and a question about disclosure before anything went public. That is what good triage looks like: reproduce the issue, assess the real impact, and keep the researcher informed. Thank you to Red Hat Product Security and the Debezium team.</p>
+</section>
+
+<section id="takeaways" aria-labelledby="takeaways-heading">
+<h2 id="takeaways-heading">Takeaways</h2>
+<ul>
+<li>A closed report is not always the final answer. If the evidence is solid, ask for another review.</li>
+<li>Whether a report looks AI-generated says nothing about whether the bug is real. Reproduction is the only test that matters.</li>
+<li>Out of scope for a program does not mean invalid. If the root cause is in a third-party product, report it to that vendor.</li>
+<li>A report that is easy to reproduce and scores impact honestly makes coordination faster. Red Hat's final score matched the one in my report.</li>
+</ul>
+<a class="writeup-link" href="../index.html#debezium-cve"><span aria-hidden="true">←</span> Back to research</a>
+</section>
+
+<footer><p>Karl Seryani</p><a href="mailto:karlseryani@gmail.com">karlseryani@gmail.com</a><a href="#top">Back to top</a></footer>
+</main>
+</body></html>

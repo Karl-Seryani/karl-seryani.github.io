@@ -6,7 +6,7 @@
 <meta name="description" content="Karl Seryani, bug bounty researcher and HTB Certified Web Exploitation Specialist (CWES). Security research, software, and projects.">
 <meta name="theme-color" content="#101214">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=google-bdr-1">
+<link rel="stylesheet" href="style.css?v=writeup-1">
 <link rel="canonical" href="https://karl-seryani.github.io/">
 </head>
 <body>
@@ -24,7 +24,7 @@
 </article>
 <article class="security-finding" id="debezium-cve" aria-labelledby="debezium-cve-heading">
 <div class="finding-meta"><p class="finding-vendor">Red Hat</p><p class="finding-severity">Moderate (CVSS 6.5)</p><p class="finding-status">CVE published</p></div>
-<div class="finding-story"><h3 id="debezium-cve-heading">Worker file disclosure in the Debezium MySQL connector</h3><p class="finding-deck">Found that the Debezium MySQL connector passes database properties to the MySQL driver without an allowlist. A user who can create a connector and choose its database endpoint could make the Kafka Connect worker send one of its local files to that endpoint. The file was sent during connector validation, even when authentication failed.</p><p class="finding-deck">Red Hat Product Security confirmed the issue, published it as CVE-2026-154841, and credited Karl Seryani.</p><a class="writeup-link" href="https://access.redhat.com/security/cve/CVE-2026-154841">View CVE-2026-154841 <span aria-hidden="true">→</span></a></div>
+<div class="finding-story"><h3 id="debezium-cve-heading">Worker file disclosure in the Debezium MySQL connector</h3><p class="finding-deck">Found that the Debezium MySQL connector passes database properties to the MySQL driver without an allowlist. A user who can create a connector and choose its database endpoint could make the Kafka Connect worker send one of its local files to that endpoint. The file was sent during connector validation, even when authentication failed.</p><p class="finding-deck">Red Hat Product Security confirmed the issue, published it as CVE-2026-154841, and credited Karl Seryani.</p><a class="writeup-link" href="writeups/debezium-cve.html">Read the write-up <span aria-hidden="true">→</span></a> <a class="writeup-link" href="https://access.redhat.com/security/cve/CVE-2026-154841">View CVE-2026-154841 <span aria-hidden="true">→</span></a></div>
 </article>
 <article class="security-finding" id="sql-injection" aria-labelledby="sql-injection-heading">
 <div class="finding-meta"><p class="finding-vendor">Keeper Security</p><p class="finding-severity">High (P2)</p><p class="finding-status">Resolved</p></div>

@@ -177,3 +177,11 @@ footer > p { color: var(--ink); }
   .lab-hero { padding: 2.4rem 0 1.8rem; }
   .lab-page h2 { font-size: 1.6rem; }
 }
+
+/* Write-up screenshots */
+.writeup-shot { margin: 1.4rem 0; }
+.writeup-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; }
+.writeup-shot-small { max-width: 30rem; }
+.writeup-shot figcaption { margin-top: .55rem; color: var(--muted); font: .78rem/1.6 var(--mono); }
+.writeup-shot figcaption a { color: var(--accent); }
+.writeup-link + .writeup-link { margin-left: 1.4rem; }
