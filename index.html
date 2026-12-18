@@ -45,13 +45,6 @@
 </div></section>
 <section id="work" aria-labelledby="work-heading">
 <div class="section-heading"><h2 id="work-heading">Selected work</h2><p>Research and labs</p></div>
-<article class="project text-project research-project" id="multi-agent-testing">
-<div class="project-copy"><div><h3>Multi-agent bug bounty harness</h3><p class="project-kind">AI security tooling</p><p class="project-kind">April 2026 to present</p></div><div>
-<p class="lead">A multi-agent AI system that tests bug bounty programs and tries to disprove each result before it becomes a report.</p>
-<p>The system reads a program’s rules, splits the work into tasks, and runs AI agents in parallel. A SQLite database tracks every test and finding. The system produced more than 30 bug bounty reports across 4 programs, including the Google Cloud, Keeper Security, and NASA findings on this page.</p>
-<p>Each agent role runs on a different AI model. A finding goes into a report only after it passes two independent reviews and a reproduction on a clean machine.</p>
-<details><summary>How it works</summary><div class="detail-body"><p>Every finding must show real network traffic. A check sends a marked request and fails unless the local proxy recorded that exact request. The recorded requests become the evidence in the report.</p><p>Two layers of code keep the agents inside the program rules. One layer blocks any command that could reach the target directly or read a saved password. The other layer checks each request against the allowed hosts and paths. 35 unit tests cover these guards.</p><p>Built with Python, SQLite, TypeScript, and Node.js.</p></div></details>
-</div></div></article>
 <article class="project text-project" id="ad-splunk-lab">
 <div class="project-copy"><div><h3>AD and Splunk detection lab</h3><p class="project-kind">Home lab</p><p class="project-kind">December 2026 to present</p></div><div>
 <p class="lead">A detection lab with an Active Directory domain, a Windows 11 client, a Kali attacker, and Splunk.</p>
