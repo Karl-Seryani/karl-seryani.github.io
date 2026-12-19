@@ -20,7 +20,7 @@
 <p class="lead">Google Cloud Backup and DR has a permission that exists so a project's owners can agree before someone else's backup policy is applied to their disks. The service checked that permission on the caller's own project instead of the project being added. So a backup operator could grant it to themselves, enroll a project they had no access to, wait for the next scheduled backup, and read that project's disk.</p>
 <p class="lab-meta">September to December 2026. Google Cloud Backup and DR, auto-protection policies (Preview).</p>
 <nav class="lab-toc" aria-label="On this page">
-<a href="#summary">Summary</a><a href="#background">Background</a><a href="#bug">The bug</a><a href="#exploit">From enrollment to file</a><a href="#scenario">Who could do this</a><a href="#timeline">Timeline</a><a href="#takeaways">Takeaways</a>
+<a href="#summary">Summary</a><a href="#background">Background</a><a href="#found">How I found it</a><a href="#bug">The bug</a><a href="#exploit">From enrollment to file</a><a href="#scenario">Who could do this</a><a href="#timeline">Timeline</a><a href="#takeaways">Takeaways</a>
 </nav>
 </header>
 
@@ -39,6 +39,13 @@
 <p>A common setup in Google Cloud is a central backup team. One project holds the backup vault, and the other projects in the organization, the workload projects, get backed up into it. Google's instructions have each workload project grant the vault's service agent a role so it can snapshot their disks.</p>
 <p>Auto-protection policies make this automatic. A policy in the vault project says "back up every disk with this label". You attach workload projects to the policy with a binding, and from then on any matching disk in those projects is backed up on the policy's schedule.</p>
 <p>Attaching a project is a big deal, because it sends copies of that project's disks somewhere else. So Google added a separate permission for it. The automatic protection guide says the caller needs <code>backupdr.appliedAutoProtectionPolicies.authorize</code> on the workload project. In other words, the workload project's owners have to agree.</p>
+</section>
+
+<section id="found" aria-labelledby="found-heading">
+<h2 id="found-heading">How I found it</h2>
+<p>I don't hunt by picking a product at random. Every morning at 9 a.m., a scheduled task reads the release notes and changelogs of the programs I hunt on, keeps only new features that are in scope, and writes each one into my bug bounty folder as a lead: what changed, which bug classes could apply, and what a first test should check. My <a href="https://github.com/Karl-Seryani/codex-bug-bounty">agent workflow</a> picks those leads up from there and starts testing.</p>
+<p>The reason is duplicates. A feature that has been live for years has been tested by thousands of researchers, so most of what you find there has already been reported. A feature that launched last week has barely been looked at.</p>
+<p>That is how this one started. Auto-protection policies launched in Preview on September 16, 2026. The daily task picked up the release as a lead, and the workflow started testing from there. I reported the bug on September 27, eleven days after launch. The same approach also found my Shopify findings.</p>
 </section>
 
 <section id="bug" aria-labelledby="bug-heading">
