@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading another project's disks through Google Cloud Backup and DR | Karl Seryani</title>
+<meta name="description" content="How Google Cloud Backup and DR checked a workload-authorization permission on the wrong project, letting a backup operator copy and read disks from projects they had no access to.">
+<meta name="theme-color" content="#101214">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css?v=writeup-1">
+<link rel="canonical" href="https://karl-seryani.github.io/writeups/google-backup-dr.html">
+</head>
+<body>
+<a class="skip" href="#summary">Skip to content</a>
+<header class="site-header"><a href="../index.html" class="wordmark" aria-label="Karl Seryani, home">ks<span>.</span></a><nav aria-label="Main navigation"><a href="../index.html#security">Research</a><a href="../index.html#work">Projects</a><a href="../index.html#experience">Experience</a><a href="../index.html#about">About</a></nav><a class="resume-link" href="../assets/KarlSeryani.pdf?v=20261217">Resume <span>PDF</span></a></header>
+<main class="lab-page" id="top">
+
+<header class="lab-hero">
+<p class="project-kind">Write-up. Google Cloud VRP.</p>
+<h1>Reading another project's disks through Backup and DR</h1>
+<p class="lead">Google Cloud Backup and DR has a permission that exists so a project's owners can agree before someone else's backup policy is applied to their disks. The service checked that permission on the caller's own project instead of the project being added. So a backup operator could grant it to themselves, enroll a project they had no access to, wait for the next scheduled backup, and read that project's disk.</p>
+<p class="lab-meta">September to December 2026. Google Cloud Backup and DR, auto-protection policies (Preview).</p>
+<nav class="lab-toc" aria-label="On this page">
+<a href="#summary">Summary</a><a href="#background">Background</a><a href="#bug">The bug</a><a href="#exploit">From enrollment to file</a><a href="#scenario">Who could do this</a><a href="#timeline">Timeline</a><a href="#takeaways">Takeaways</a>
+</nav>
+</header>
+
+<section id="summary" aria-labelledby="summary-heading">
+<h2 id="summary-heading">Summary</h2>
+<ul>
+<li>Issue: binding creation on auto-protection policies checked <code>backupdr.appliedAutoProtectionPolicies.authorize</code> on the backup vault project in the URL, not on the workload project being enrolled.</li>
+<li>Impact: anyone who could manage backup policies in a vault project could copy disks from any other project in the same organization into their vault, restore them, and read their contents.</li>
+<li>Rating: accepted by Google as Severity S1, Priority P1.</li>
+<li>Status: fixed. My retest on November 16, 2026 was denied on every attempt, and Google acknowledged the remediation. The reward decision is still with the VRP panel.</li>
+</ul>
+</section>
+
+<section id="background" aria-labelledby="background-heading">
+<h2 id="background-heading">Background</h2>
+<p>A common setup in Google Cloud is a central backup team. One project holds the backup vault, and the other projects in the organization, the workload projects, get backed up into it. Google's instructions have each workload project grant the vault's service agent a role so it can snapshot their disks.</p>
+<p>Auto-protection policies make this automatic. A policy in the vault project says "back up every disk with this label". You attach workload projects to the policy with a binding, and from then on any matching disk in those projects is backed up on the policy's schedule.</p>
+<p>Attaching a project is a big deal, because it sends copies of that project's disks somewhere else. So Google added a separate permission for it. The automatic protection guide says the caller needs <code>backupdr.appliedAutoProtectionPolicies.authorize</code> on the workload project. In other words, the workload project's owners have to agree.</p>
+</section>
+
+<section id="bug" aria-labelledby="bug-heading">
+<h2 id="bug-heading">The bug</h2>
+<p>A binding is created with one request. The vault project is in the URL and the workload project is in the body:</p>
+<pre><code>POST https://backupdr.googleapis.com/v1beta/projects/VAULT_PROJECT/locations/us-central1/autoProtectionPolicies/POLICY/bindings?autoProtectionPolicyBindingId=probe
+{"scope": "projects/WORKLOAD_PROJECT"}</code></pre>
+<p>I set up a caller with every Backup and DR permission it needed in the vault project except the authorization permission, and nothing at all in the workload project. The request was denied, and the error named the workload project, which is what you would expect:</p>
+<pre><code>PERMISSION_DENIED: Permission "backupdr.appliedAutoProtectionPolicies.authorize" denied on "projects/948680536466"</code></pre>
+<p>Then I added that one permission to the caller's role in the <strong>vault</strong> project, the project the caller already controls. The same request returned 200 and the binding went <code>ACTIVE</code>. The caller still had no permissions in the workload project. <code>testIamPermissions</code> there returned nothing before and after.</p>
+<p>To make sure, I tried it the other way around with a second caller. Granting the permission only on the workload project, where the guide says it belongs, left the request denied on every attempt. So the check was only ever looking at the vault project, even though the error message named the right one.</p>
+<p>The service clearly knew which project to check. Two other operations on the same feature, reading a binding's matching resources and triggering a backup, enforced their permissions on the workload project correctly. Only binding creation looked in the wrong place.</p>
+</section>
+
+<section id="exploit" aria-labelledby="exploit-heading">
+<h2 id="exploit-heading">From enrollment to file</h2>
+<p>An active binding on its own only shows the check was wrong. To show the impact, I set up a workload project with a stopped instance whose boot disk held a random secret written to <code>/root/customer-secret.txt</code>, and labeled the disk to match the policy. Then, acting only as the restricted caller:</p>
+<ol>
+<li>Confirmed the workload disk was unreadable. <code>compute.disks.get</code> returned 403.</li>
+<li>Created the binding after granting myself the authorization permission in the vault project.</li>
+<li>Waited for the next scheduled backup. The caller cannot trigger one, because that check is enforced on the workload project. Across four runs the backup landed between 10 and 63 minutes after the binding went active.</li>
+<li>Restored the backup as a new disk in my own project.</li>
+<li>Attached it read-only to a fresh instance and read the file. The recovered value matched the secret written to the workload disk.</li>
+<li>Checked the source disk again. Still 403.</li>
+</ol>
+<p>The full sequence reproduced in two organizations. The enrollment step alone also worked against a third project where the vault's service agent had no role at all, so the workload project did not need to trust the vault for the binding to be created.</p>
+<p>In my original report I listed two things the attacker had to know: the workload project's ID and the label the policy matches. I followed up the same day to show neither needs guessing in a real central-vault setup. The same restricted role can list the vault's existing policies, read their label criteria, and list their bindings, which reveal the workload projects by number. A project number works directly as the scope.</p>
+<p>There were limits. The workload project had to be in the same organization, only one label key is allowed per workload project, and a project already bound to a policy in a different vault project could not be added.</p>
+</section>
+
+<section id="scenario" aria-labelledby="scenario-heading">
+<h2 id="scenario-heading">Who could do this</h2>
+<p>Anyone with <code>roles/backupdr.editor</code> on a central vault project. That includes a backup operator, a pipeline service account that manages backup plans, or an attacker who has taken over either one. None of them should be able to read production disks in other projects, and the workload project's owners never agreed to anything. The permission that existed to ask them was checked in the attacker's own project.</p>
+</section>
+
+<section id="timeline" aria-labelledby="timeline-heading">
+<h2 id="timeline-heading">Timeline</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Date</th><th>Event</th></tr></thead>
+<tbody>
+<tr><td>Sep 27, 2026</td><td>Reported to the Google Cloud VRP with an automated proof of concept and full manual steps. Sent a follow-up the same day showing the workload project and label are discoverable from the vault project.</td></tr>
+<tr><td>Sep 28, 2026</td><td>Assigned to an engineer and set to Priority P1.</td></tr>
+<tr><td>Oct 1, 2026</td><td>Accepted. Severity raised to S1 and a bug filed with the product team.</td></tr>
+<tr><td>Oct to Nov 2026</td><td>Waiting on the VRP panel's reward decision.</td></tr>
+<tr><td>Nov 16, 2026</td><td>Retested the original proof of concept from two environments. All 38 attempts were denied, naming the workload project.</td></tr>
+<tr><td>Nov 23, 2026</td><td>Google acknowledged the retest confirming the fix. The reward decision is still pending.</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="takeaways" aria-labelledby="takeaways-heading">
+<h2 id="takeaways-heading">Takeaways</h2>
+<ul>
+<li>When a request names two resources, one in the URL and one in the body, check which one the permission is actually enforced on. It is an easy mistake to make and a hard one to notice.</li>
+<li>The documentation told me where the check was supposed to be. Testing the permission on both projects, one at a time, is what showed where it really was.</li>
+<li>Proving the impact took waiting for a real scheduled backup, restoring it, and reading a file off it. An active binding alone would have been a much weaker report.</li>
+<li>Checking what an attacker can already see removed the limitations I had listed in my own report.</li>
+</ul>
+<a class="writeup-link" href="../index.html#google-backup-dr"><span aria-hidden="true">←</span> Back to research</a>
+</section>
+
+<footer><p>Karl Seryani</p><a href="mailto:karlseryani@gmail.com">karlseryani@gmail.com</a><a href="#top">Back to top</a></footer>
+</main>
+</body></html>
